@@ -1,0 +1,25 @@
+version: "3.9"
+
+services:
+  autotaqflow-run:
+    build: .
+    container_name: autotaqflow-run
+    environment:
+      GEMINI_API_KEY: "${GEMINI_API_KEY}"
+      GEMINI_GEN_MODEL: "${GEMINI_GEN_MODEL:-gemini-2.5-pro}"
+    volumes:
+      - ./data:/app/data:ro
+      - ./out:/app/out
+    command: ["python", "run_tagger.py"]
+
+  autotaqflow-debug:
+    build: .
+    container_name: autotaqflow-debug
+    environment:
+      GEMINI_API_KEY: "${GEMINI_API_KEY}"
+      GEMINI_GEN_MODEL: "${GEMINI_GEN_MODEL:-gemini-2.5-pro}"
+      DEBUG_MODE: "true"
+    volumes:
+      - ./data:/app/data:ro
+      - ./out:/app/out_debug
+    command: ["python", "run_tagger.py", "--debug"]
