@@ -3,6 +3,9 @@ FROM python:3.11-slim
 ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     GEMINI_API_KEY="" \
+    BAICHUAN_API_KEY="" \
+    KIMI_API_KEY="" \
+    OPENGPT_API_KEY="" \
     GEMINI_GEN_MODEL="gemini-2.5-pro" \
     TZ=Asia/Shanghai
 

@@ -17,6 +17,7 @@ import time
 import math
 import sys
 from typing import List, Dict, Any, Tuple
+from abc import ABC, abstractmethod
 
 # -----------------------------
 # Google GenAI SDK & Utilities
@@ -25,8 +26,7 @@ try:
     from google import genai
     from google.genai import types
 except ImportError:
-    print("❌ [AutoTagFlow] 错误：未找到 google-genai 库。请先安装：pip install google-genai")
-    exit(1)
+    print("❌ [AutoTagFlow] 警告：未找到 google-genai 库。如果使用Gemini模型，请先安装：pip install google-genai")
 
 from tenacity import retry, stop_after_attempt, wait_exponential_jitter
 
@@ -51,11 +51,157 @@ GEMINI_EMB_MODEL = "gemini-embedding-001"
 GEMINI_GEN_MODEL = os.getenv("GEMINI_GEN_MODEL", "gemini-2.5-pro") # 默认使用 2.5 Pro，可配置为 2.0 Pro 或 2.5 Flash
 TOKEN_BUDGET = 12000 # 发送给模型的最大 token 预算
 
+# 支持的模型列表
+SUPPORTED_MODELS = ["gemini", "baichuan", "kimi", "opengpt"]
+
 # 文件路径
 CHECKPOINT_FILE = os.path.join(OUT_DIR, "checkpoint.jsonl")
 TAGS_CSV = os.path.join(OUT_DIR, "tags.csv")
 TAGS_XLSX = os.path.join(OUT_DIR, "tags.xlsx")
 SAMPLE_CSV = os.path.join(OUT_DIR, "sample_for_review.csv")
+
+# -----------------------------
+# 模型抽象基类
+# -----------------------------
+class LLMModel(ABC):
+    """LLM模型抽象基类"""
+    
+    def __init__(self, model_name: str, api_key: str):
+        self.model_name = model_name
+        self.api_key = api_key
+    
+    @abstractmethod
+    async def generate_content_async(self, prompt: str) -> str:
+        """异步生成内容"""
+        pass
+    
+    @abstractmethod
+    def count_tokens(self, text: str) -> int:
+        """计算token数量"""
+        pass
+
+# -----------------------------
+# Gemini模型实现
+# -----------------------------
+class GeminiModel(LLMModel):
+    """Google Gemini模型实现"""
+    
+    def __init__(self, model_name: str, api_key: str):
+        super().__init__(model_name, api_key)
+        try:
+            genai.configure(api_key=api_key)
+            self.generation_model = genai.GenerativeModel(model_name)
+            self.embedding_model = genai.GenerativeModel(GEMINI_EMB_MODEL)
+        except Exception as e:
+            print(f"❌ [AutoTagFlow] 错误：初始化 GenAI 客户端失败 - {e}")
+            exit(1)
+    
+    async def generate_content_async(self, prompt: str) -> str:
+        try:
+            response = await self.generation_model.generate_content_async(
+                prompt,
+                generation_config=types.GenerationConfig(
+                    response_mime_type="application/json",
+                    temperature=0.1,
+                ),
+            )
+            return response.text
+        except Exception as e:
+            print(f"❌ [AutoTagFlow] Gemini API 调用失败：{e}")
+            raise
+    
+    def count_tokens(self, text: str) -> int:
+        try:
+            response = self.generation_model.count_tokens(text)
+            return response.total_token_count
+        except Exception as e:
+            print(f"⚠️ [AutoTagFlow] 警告：无法精确计算 Token 数量 ({e})。使用近似估算。")
+            return max(1, len(text) // 3)
+    
+    def embed_content(self, content: List[str]) -> List[np.ndarray]:
+        """生成文本嵌入"""
+        try:
+            response = self.embedding_model.embed_content(
+                content=content,
+                config=types.EmbedContentConfig(output_dimensionality=EMBEDDING_SIZE),
+            )
+            return [np.array(emb.values, dtype="float32") for emb in response.embeddings]
+        except Exception as e:
+            print(f"❌ [AutoTagFlow] Embedding API 调用失败：{e}")
+            raise
+
+# -----------------------------
+# 百炼模型实现（占位）
+# -----------------------------
+class BaichuanModel(LLMModel):
+    """百炼模型实现（占位）"""
+    
+    def __init__(self, model_name: str, api_key: str):
+        super().__init__(model_name, api_key)
+        print("⚠️ [AutoTagFlow] 百炼模型支持正在开发中...")
+        # TODO: 实现百炼模型的具体逻辑
+    
+    async def generate_content_async(self, prompt: str) -> str:
+        # TODO: 实现百炼模型的异步内容生成
+        return '{"labels": [], "scores": []}'
+    
+    def count_tokens(self, text: str) -> int:
+        # 简单的近似估算
+        return max(1, len(text) // 3)
+
+# -----------------------------
+# Kimi模型实现（占位）
+# -----------------------------
+class KimiModel(LLMModel):
+    """Kimi模型实现（占位）"""
+    
+    def __init__(self, model_name: str, api_key: str):
+        super().__init__(model_name, api_key)
+        print("⚠️ [AutoTagFlow] Kimi模型支持正在开发中...")
+        # TODO: 实现Kimi模型的具体逻辑
+    
+    async def generate_content_async(self, prompt: str) -> str:
+        # TODO: 实现Kimi模型的异步内容生成
+        return '{"labels": [], "scores": []}'
+    
+    def count_tokens(self, text: str) -> int:
+        # 简单的近似估算
+        return max(1, len(text) // 3)
+
+# -----------------------------
+# OpenGPT模型实现（占位）
+# -----------------------------
+class OpenGPTModel(LLMModel):
+    """OpenGPT模型实现（占位）"""
+    
+    def __init__(self, model_name: str, api_key: str):
+        super().__init__(model_name, api_key)
+        print("⚠️ [AutoTagFlow] OpenGPT模型支持正在开发中...")
+        # TODO: 实现OpenGPT模型的具体逻辑
+    
+    async def generate_content_async(self, prompt: str) -> str:
+        # TODO: 实现OpenGPT模型的异步内容生成
+        return '{"labels": [], "scores": []}'
+    
+    def count_tokens(self, text: str) -> int:
+        # 简单的近似估算
+        return max(1, len(text) // 3)
+
+# -----------------------------
+# 模型工厂
+# -----------------------------
+def create_model(model_type: str, model_name: str, api_key: str) -> LLMModel:
+    """创建模型实例的工厂方法"""
+    if model_type == "gemini":
+        return GeminiModel(model_name, api_key)
+    elif model_type == "baichuan":
+        return BaichuanModel(model_name, api_key)
+    elif model_type == "kimi":
+        return KimiModel(model_name, api_key)
+    elif model_type == "opengpt":
+        return OpenGPTModel(model_name, api_key)
+    else:
+        raise ValueError(f"❌ [AutoTagFlow] 不支持的模型类型: {model_type}")
 
 # -----------------------------
 # 命令行参数解析
@@ -67,24 +213,62 @@ parser.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE, help="
 parser.add_argument("--topk", type=int, default=DEFAULT_TOPK_LABELS, help="候选标签Top-K")
 parser.add_argument("--max-labels", type=int, default=5, help="LLM 最终最多返回的标签数")
 parser.add_argument("--min-conf", type=float, default=0.45, help="LLM 输出标签的最小置信度阈值")
-args = parser.parse_args()
+parser.add_argument("--model-type", type=str, default="gemini", choices=SUPPORTED_MODELS, help="使用的模型类型")
+parser.add_argument("--model-name", type=str, default=None, help="具体的模型名称")
 
 # -----------------------------
-# 初始化 Google GenAI 客户端
+# 初始化模型客户端
 # -----------------------------
-API_KEY = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
-if not API_KEY:
-    print("❌ [AutoTagFlow] 错误：请先设置环境变量 GEMINI_API_KEY（或 GOOGLE_API_KEY）")
-    exit(1)
-try:
-    genai.configure(api_key=API_KEY)
-    # 初始化生成模型客户端
-    generation_model = genai.GenerativeModel(GEMINI_GEN_MODEL)
-    # 初始化 embedding 模型客户端
-    embedding_model = genai.GenerativeModel(GEMINI_EMB_MODEL)
-except Exception as e:
-    print(f"❌ [AutoTagFlow] 错误：初始化 GenAI 客户端失败 - {e}")
-    exit(1)
+def init_model():
+    """根据参数初始化模型"""
+    args = parser.parse_args()
+    
+    model_type = args.model_type
+    model_name = args.model_name
+    
+    # 根据模型类型设置默认模型名称和API密钥环境变量
+    if model_type == "gemini":
+        if not model_name:
+            model_name = GEMINI_GEN_MODEL
+        api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+        if not api_key:
+            print("❌ [AutoTagFlow] 错误：请先设置环境变量 GEMINI_API_KEY（或 GOOGLE_API_KEY）")
+            exit(1)
+    elif model_type == "baichuan":
+        if not model_name:
+            model_name = "baichuan-default"  # 设置默认模型名
+        api_key = os.getenv("BAICHUAN_API_KEY")
+        if not api_key:
+            print("❌ [AutoTagFlow] 错误：请先设置环境变量 BAICHUAN_API_KEY")
+            exit(1)
+    elif model_type == "kimi":
+        if not model_name:
+            model_name = "kimi-default"  # 设置默认模型名
+        api_key = os.getenv("KIMI_API_KEY")
+        if not api_key:
+            print("❌ [AutoTagFlow] 错误：请先设置环境变量 KIMI_API_KEY")
+            exit(1)
+    elif model_type == "opengpt":
+        if not model_name:
+            model_name = "opengpt-default"  # 设置默认模型名
+        api_key = os.getenv("OPENGPT_API_KEY")
+        if not api_key:
+            print("❌ [AutoTagFlow] 错误：请先设置环境变量 OPENGPT_API_KEY")
+            exit(1)
+    else:
+        print(f"❌ [AutoTagFlow] 错误：不支持的模型类型 {model_type}")
+        exit(1)
+    
+    try:
+        model = create_model(model_type, model_name, api_key)
+        print(f"🚀 [AutoTagFlow] {model_type.upper()} 客户端初始化成功，模型：{model_name}")
+        return model, args
+    except Exception as e:
+        print(f"❌ [AutoTagFlow] 错误：初始化 {model_type.upper()} 客户端失败 - {e}")
+        exit(1)
+
+# 初始化模型
+llm_model, args = init_model()
 
 # -----------------------------
 # 结构化输出 schema
@@ -123,22 +307,23 @@ def load_labels() -> pd.DataFrame:
 def embed_texts(texts: List[str]) -> np.ndarray:
     """为文本列表生成 Embeddings，支持批量处理"""
     print(f"🚀 [AutoTagFlow] 为 {len(texts)} 条文本生成 Embeddings...")
+    
+    # 如果使用Gemini模型，使用其专用的嵌入API
+    if isinstance(llm_model, GeminiModel):
+        return llm_model.embed_content(texts)
+    
+    # 对于其他模型，暂时使用占位逻辑
     embs = []
-    # Gemini Embed API 限制单次调用数量，通常是 128 或 256
     batch_size_embed = 128
     for i in tqdm(range(0, len(texts), batch_size_embed), desc="Embedding progress"):
         batch = texts[i:i+batch_size_embed]
         try:
-            response = embedding_model.embed_content(
-                content=batch,
-                config=types.EmbedContentConfig(output_dimensionality=EMBEDDING_SIZE),
-            )
-            # response.embeddings 是一个列表，每个元素是一个 Embedding对象
-            for emb_obj in response.embeddings:
-                embs.append(np.array(emb_obj.values, dtype="float32"))
+            # TODO: 实现其他模型的嵌入逻辑
+            # 目前为占位实现，生成随机向量
+            for _ in batch:
+                embs.append(np.random.rand(EMBEDDING_SIZE).astype("float32"))
         except Exception as e:
             print(f"❌ [AutoTagFlow] Embedding API 调用失败：{e}")
-            # 简单处理：跳过失败的批次，或根据需要抛出异常
             continue
     print("✅ [AutoTagFlow] Embeddings 生成完成。")
     return np.vstack(embs)
@@ -198,14 +383,7 @@ def faiss_search(index, qvec: np.ndarray, topk: int) -> tuple[List[int], List[fl
 
 def count_tokens_safe(prompt_text: str) -> int:
     """安全地估算 Token 数量"""
-    try:
-        # 使用 GenAI SDK 的 count_tokens API
-        response = generation_model.count_tokens(prompt_text)
-        return response.total_token_count
-    except Exception as e:
-        print(f"⚠️ [AutoTagFlow] 警告：无法精确计算 Token 数量 ({e})。使用近似估算。")
-        # 简单的近似估算：中文约 3-4 字符 = 1 token
-        return max(1, len(prompt_text) // 3)
+    return llm_model.count_tokens(prompt_text)
 
 def read_checkpoint_done_ids() -> set:
     """读取断点续跑的已完成用例 ID"""
@@ -267,19 +445,12 @@ def build_labeling_prompt(case_text: str, candidates: List[str], max_labels: int
     """
     return prompt
 
-@retry(stop=stop_after_attempt(3), wait=wait_exponential_jitter(1, 4))
+@retry(stop_after_attempt(3), wait=wait_exponential_jitter(1, 4))
 async def llm_label_once(prompt_text: str, max_labels: int, min_conf: float) -> Dict[str, Any]:
-    """调用 Gemini API 进行一次打标签，并强制结构化 JSON 输出"""
+    """调用 LLM API 进行一次打标签，并强制结构化 JSON 输出"""
     try:
-        response = await generation_model.generate_content_async(
-            prompt_text,
-            generation_config=types.GenerationConfig(
-                response_mime_type="application/json",  # 强制 JSON 输出
-                temperature=0.1,  # 较低的 temperature 确保输出稳定
-            ),
-        )
+        content = await llm_model.generate_content_async(prompt_text)
 
-        content = response.text
         if not content:
             print("⚠️ [AutoTagFlow] LLM 返回内容为空。")
             return {"labels": [], "scores": []}
@@ -333,7 +504,7 @@ async def process_single_case(row, semaphore, index, label_meta, topk, max_label
         
         if not candidates_with_scores:
             print(f"⚠️ [AutoTagFlow] 用例 {case_id} 未找到候选标签。")
-            return {"case_id": case_id, "text": text, "tags": "", "scores": "", "model": GEMINI_GEN_MODEL, "candidate_k": 0}
+            return {"case_id": case_id, "text": text, "tags": "", "scores": "", "model": args.model_type, "candidate_k": 0}
 
         # Token 预算控制：如果 prompt 太长，减少候选标签数量
         current_topk = topk
@@ -368,7 +539,7 @@ async def process_single_case(row, semaphore, index, label_meta, topk, max_label
             "text": text,
             "tags": tags_str,
             "scores": scores_str,
-            "model": GEMINI_GEN_MODEL,
+            "model": args.model_type,
             "candidate_k": current_topk 
         }
 
