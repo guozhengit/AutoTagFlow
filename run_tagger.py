@@ -20,6 +20,15 @@ from typing import List, Dict, Any, Tuple
 from abc import ABC, abstractmethod
 
 # -----------------------------
+# 加载.env文件中的环境变量
+# -----------------------------
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    print("⚠️ [AutoTagFlow] 提示：如需从.env文件加载环境变量，请安装 python-dotenv：pip install python-dotenv")
+
+# -----------------------------
 # Google GenAI SDK & Utilities
 # -----------------------------
 try:
@@ -27,6 +36,14 @@ try:
     from google.genai import types
 except ImportError:
     print("❌ [AutoTagFlow] 警告：未找到 google-genai 库。如果使用Gemini模型，请先安装：pip install google-genai")
+
+# -----------------------------
+# OpenAI SDK & DashScope
+# -----------------------------
+try:
+    from openai import OpenAI
+except ImportError:
+    print("❌ [AutoTagFlow] 警告：未找到 openai 库。如果使用OpenAI或DashScope模型，请先安装：pip install openai")
 
 from tenacity import retry, stop_after_attempt, wait_exponential_jitter
 
@@ -49,16 +66,30 @@ LABELS_META_PATH = os.path.join(OUT_DIR, "labels_meta.parquet")
 # LLM 配置
 GEMINI_EMB_MODEL = "gemini-embedding-001"
 GEMINI_GEN_MODEL = os.getenv("GEMINI_GEN_MODEL", "gemini-2.5-pro") # 默认使用 2.5 Pro，可配置为 2.0 Pro 或 2.5 Flash
+DASHSCOPE_MODEL = os.getenv("DASHSCOPE_MODEL", "qwen-plus") # 默认使用 qwen-plus
 TOKEN_BUDGET = 12000 # 发送给模型的最大 token 预算
 
 # 支持的模型列表
-SUPPORTED_MODELS = ["gemini", "baichuan", "kimi", "opengpt"]
+SUPPORTED_MODELS = ["gemini", "baichuan", "kimi", "opengpt", "dashscope"]
 
 # 文件路径
 CHECKPOINT_FILE = os.path.join(OUT_DIR, "checkpoint.jsonl")
 TAGS_CSV = os.path.join(OUT_DIR, "tags.csv")
 TAGS_XLSX = os.path.join(OUT_DIR, "tags.xlsx")
 SAMPLE_CSV = os.path.join(OUT_DIR, "sample_for_review.csv")
+
+# -----------------------------
+# 命令行参数解析
+# -----------------------------
+parser = argparse.ArgumentParser(description="AutoTagFlow - 用例自动打标签工具")
+parser.add_argument("--debug", action="store_true", help="调试模式，只处理前100条")
+parser.add_argument("--limit", type=int, default=None, help="限制处理前N条用例")
+parser.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE, help="每批处理条数")
+parser.add_argument("--topk", type=int, default=DEFAULT_TOPK_LABELS, help="候选标签Top-K")
+parser.add_argument("--max-labels", type=int, default=5, help="LLM 最终最多返回的标签数")
+parser.add_argument("--min-conf", type=float, default=0.45, help="LLM 输出标签的最小置信度阈值")
+parser.add_argument("--model-type", type=str, default="gemini", choices=SUPPORTED_MODELS, help="使用的模型类型")
+parser.add_argument("--model-name", type=str, default=None, help="具体的模型名称")
 
 # -----------------------------
 # 模型抽象基类
@@ -131,6 +162,46 @@ class GeminiModel(LLMModel):
             raise
 
 # -----------------------------
+# 百炼(DashScope/Qwen)模型实现
+# -----------------------------
+class DashScopeModel(LLMModel):
+    """阿里云百炼平台模型实现"""
+    
+    def __init__(self, model_name: str, api_key: str):
+        super().__init__(model_name, api_key)
+        try:
+            self.client = OpenAI(
+                api_key=api_key,
+                base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+            )
+        except Exception as e:
+            print(f"❌ [AutoTagFlow] 错误：初始化 DashScope 客户端失败 - {e}")
+            exit(1)
+    
+    async def generate_content_async(self, prompt: str) -> str:
+        try:
+            # 构建消息列表
+            messages = [
+                {"role": "system", "content": "你是一位专业的测试分析专家。请严格按照要求的JSON格式输出。"},
+                {"role": "user", "content": prompt}
+            ]
+            
+            response = self.client.chat.completions.create(
+                model=self.model_name,
+                messages=messages,
+                extra_body={"enable_thinking": False},  # 禁用思考过程以提高响应速度
+            )
+            
+            return response.choices[0].message.content
+        except Exception as e:
+            print(f"❌ [AutoTagFlow] DashScope API 调用失败：{e}")
+            raise
+    
+    def count_tokens(self, text: str) -> int:
+        # 简单的近似估算
+        return max(1, len(text) // 3)
+
+# -----------------------------
 # 百炼模型实现（占位）
 # -----------------------------
 class BaichuanModel(LLMModel):
@@ -150,19 +221,40 @@ class BaichuanModel(LLMModel):
         return max(1, len(text) // 3)
 
 # -----------------------------
-# Kimi模型实现（占位）
+# Kimi模型实现 (Moonshot AI)
 # -----------------------------
 class KimiModel(LLMModel):
-    """Kimi模型实现（占位）"""
+    """Kimi模型实现 (Moonshot AI)"""
     
     def __init__(self, model_name: str, api_key: str):
         super().__init__(model_name, api_key)
-        print("⚠️ [AutoTagFlow] Kimi模型支持正在开发中...")
-        # TODO: 实现Kimi模型的具体逻辑
+        try:
+            self.client = OpenAI(
+                api_key=api_key,
+                base_url="https://api.moonshot.cn/v1",
+            )
+        except Exception as e:
+            print(f"❌ [AutoTagFlow] 错误：初始化 Kimi 客户端失败 - {e}")
+            exit(1)
     
     async def generate_content_async(self, prompt: str) -> str:
-        # TODO: 实现Kimi模型的异步内容生成
-        return '{"labels": [], "scores": []}'
+        try:
+            # 构建消息列表
+            messages = [
+                {"role": "system", "content": "你是 Kimi，由 Moonshot AI 提供的人工智能助手。你是一位专业的测试分析专家，请严格按照要求的JSON格式输出。"},
+                {"role": "user", "content": prompt}
+            ]
+            
+            response = self.client.chat.completions.create(
+                model=self.model_name,
+                messages=messages,
+                temperature=0.1,
+            )
+            
+            return response.choices[0].message.content
+        except Exception as e:
+            print(f"❌ [AutoTagFlow] Kimi API 调用失败：{e}")
+            raise
     
     def count_tokens(self, text: str) -> int:
         # 简单的近似估算
@@ -194,35 +286,22 @@ def create_model(model_type: str, model_name: str, api_key: str) -> LLMModel:
     """创建模型实例的工厂方法"""
     if model_type == "gemini":
         return GeminiModel(model_name, api_key)
-    elif model_type == "baichuan":
-        return BaichuanModel(model_name, api_key)
+    elif model_type == "dashscope":
+        return DashScopeModel(model_name, api_key)
     elif model_type == "kimi":
         return KimiModel(model_name, api_key)
+    elif model_type == "baichuan":
+        return BaichuanModel(model_name, api_key)
     elif model_type == "opengpt":
         return OpenGPTModel(model_name, api_key)
     else:
         raise ValueError(f"❌ [AutoTagFlow] 不支持的模型类型: {model_type}")
 
 # -----------------------------
-# 命令行参数解析
-# -----------------------------
-parser = argparse.ArgumentParser(description="AutoTagFlow - 用例自动打标签工具")
-parser.add_argument("--debug", action="store_true", help="调试模式，只处理前100条")
-parser.add_argument("--limit", type=int, default=None, help="限制处理前N条用例")
-parser.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE, help="每批处理条数")
-parser.add_argument("--topk", type=int, default=DEFAULT_TOPK_LABELS, help="候选标签Top-K")
-parser.add_argument("--max-labels", type=int, default=5, help="LLM 最终最多返回的标签数")
-parser.add_argument("--min-conf", type=float, default=0.45, help="LLM 输出标签的最小置信度阈值")
-parser.add_argument("--model-type", type=str, default="gemini", choices=SUPPORTED_MODELS, help="使用的模型类型")
-parser.add_argument("--model-name", type=str, default=None, help="具体的模型名称")
-
-# -----------------------------
 # 初始化模型客户端
 # -----------------------------
-def init_model():
+def init_model(args):
     """根据参数初始化模型"""
-    args = parser.parse_args()
-    
     model_type = args.model_type
     model_name = args.model_name
     
@@ -234,19 +313,26 @@ def init_model():
         if not api_key:
             print("❌ [AutoTagFlow] 错误：请先设置环境变量 GEMINI_API_KEY（或 GOOGLE_API_KEY）")
             exit(1)
+    elif model_type == "dashscope":
+        if not model_name:
+            model_name = DASHSCOPE_MODEL
+        api_key = os.getenv("DASHSCOPE_API_KEY")
+        if not api_key:
+            print("❌ [AutoTagFlow] 错误：请先设置环境变量 DASHSCOPE_API_KEY")
+            exit(1)
+    elif model_type == "kimi":
+        if not model_name:
+            model_name = "moonshot-v1-8k"  # Kimi默认模型
+        api_key = os.getenv("MOONSHOT_API_KEY")
+        if not api_key:
+            print("❌ [AutoTagFlow] 错误：请先设置环境变量 MOONSHOT_API_KEY")
+            exit(1)
     elif model_type == "baichuan":
         if not model_name:
             model_name = "baichuan-default"  # 设置默认模型名
         api_key = os.getenv("BAICHUAN_API_KEY")
         if not api_key:
             print("❌ [AutoTagFlow] 错误：请先设置环境变量 BAICHUAN_API_KEY")
-            exit(1)
-    elif model_type == "kimi":
-        if not model_name:
-            model_name = "kimi-default"  # 设置默认模型名
-        api_key = os.getenv("KIMI_API_KEY")
-        if not api_key:
-            print("❌ [AutoTagFlow] 错误：请先设置环境变量 KIMI_API_KEY")
             exit(1)
     elif model_type == "opengpt":
         if not model_name:
@@ -262,19 +348,24 @@ def init_model():
     try:
         model = create_model(model_type, model_name, api_key)
         print(f"🚀 [AutoTagFlow] {model_type.upper()} 客户端初始化成功，模型：{model_name}")
-        return model, args
+        return model
     except Exception as e:
         print(f"❌ [AutoTagFlow] 错误：初始化 {model_type.upper()} 客户端失败 - {e}")
         exit(1)
 
+# 解析命令行参数
+args = parser.parse_args()
+
 # 初始化模型
-llm_model, args = init_model()
+llm_model = init_model(args)
 
 # -----------------------------
 # 结构化输出 schema
 # -----------------------------
 # 定义一个 TypedDict 用于大模型响应的 JSON 结构
-class TagResult(types.Schema.TypedDict):
+from typing import TypedDict
+
+class TagResult(TypedDict):
     labels: List[str]
     scores: List[float]
 
@@ -335,7 +426,7 @@ def build_or_load_faiss(label_df: pd.DataFrame):
         try:
             index = faiss.read_index(FAISS_INDEX_PATH)
             meta_df = pd.read_parquet(LABELS_META_PATH)
-            print(f"✅ [AutoTagFlow] 加载成功：索引 ({len(index.get_idx_table())} 个向量) 和元数据 ({len(meta_df)} 个标签)。")
+            print(f"✅ [AutoTagFlow] 加载成功：索引 ({index.ntotal} 个向量) 和元数据 ({len(meta_df)} 个标签)。")
             return index, meta_df
         except Exception as e:
             print(f"❌ [AutoTagFlow] 加载 FAISS 索引失败：{e}。将重新构建。")
@@ -366,7 +457,7 @@ def faiss_search(index, qvec: np.ndarray, topk: int) -> tuple[List[int], List[fl
     # index.search 返回 D (距离/相似度) 和 I (索引)
     # 对于 IndexFlatL2, D 是 L2 距离，越小越相似。
     # 如果是 IndexFlatIP (内积)，D 就是余弦相似度（经过归一化后）。
-    # 这里我们假设 embed_texts 已经做了归一化，所以内积就是余弦相似度
+    # 这里我们假设 embed_texts 已做了归一化，所以内积就是余弦相似度
     # 如果用 L2Distance, 需要取负数或进行转换来得到相似度
     try:
         D, I = index.search(qvec.astype("float32"), topk)
@@ -437,7 +528,7 @@ def build_labeling_prompt(case_text: str, candidates: List[str], max_labels: int
 - **不要输出任何解释、说明或多余文本**，直接输出 JSON 对象。
 
 ### 输出格式示例
-```json
+``json
 {{
   "labels": ["登录", "密码验证"],
   "scores": [0.95, 0.88]
@@ -445,8 +536,8 @@ def build_labeling_prompt(case_text: str, candidates: List[str], max_labels: int
     """
     return prompt
 
-@retry(stop_after_attempt(3), wait=wait_exponential_jitter(1, 4))
-async def llm_label_once(prompt_text: str, max_labels: int, min_conf: float) -> Dict[str, Any]:
+@retry(stop=stop_after_attempt(3), wait=wait_exponential_jitter(1, 4))
+async def llm_label_once(llm_model: LLMModel, prompt_text: str, max_labels: int, min_conf: float) -> Dict[str, Any]:
     """调用 LLM API 进行一次打标签，并强制结构化 JSON 输出"""
     try:
         content = await llm_model.generate_content_async(prompt_text)
@@ -526,6 +617,7 @@ async def process_single_case(row, semaphore, index, label_meta, topk, max_label
         # 使用信号量控制并发
         async with semaphore: 
             llm_result = await llm_label_once(
+                llm_model,
                 prompt_template_base, 
                 max_labels=max_labels,
                 min_conf=min_conf

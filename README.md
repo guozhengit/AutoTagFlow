@@ -39,7 +39,7 @@ AutoTagFlow/
 7. **自动抽样**：每批处理完成后自动生成 `sample_for_review.csv`，便于人工检查标签质量。
 8. **调试模式**：可只处理前 100 条用例，快速验证流程。
 9. **限制处理条数**：通过命令行参数处理前 N 条。
-10. **多模型支持**：支持 Google Gemini、百炼、Kimi、OpenGPT 等多种大语言模型。
+10. **多模型支持**：支持 Google Gemini、阿里云百炼(Qwen)、百炼、Kimi、OpenGPT 等多种大语言模型。
 11. **Docker & Makefile 一键运行**：无需本地环境配置，直接通过命令启动。
 
 ---
@@ -60,11 +60,16 @@ GEMINI_API_KEY=YOUR_GEMINI_API_KEY_HERE
 # 可选: 指定要使用的 Gemini 模型 (默认 gemini-2.5-pro)
 # GEMINI_GEN_MODEL=gemini-2.0-pro
 
+# 阿里云百炼平台(DashScope) API Key (如需使用Qwen模型)
+DASHSCOPE_API_KEY=YOUR_DASHSCOPE_API_KEY_HERE
+# 可选: 指定要使用的百炼模型 (默认 qwen-plus)
+# DASHSCOPE_MODEL=qwen-turbo
+
 # 百炼 API Key (如需使用百炼模型)
 BAICHUAN_API_KEY=YOUR_BAICHUAN_API_KEY_HERE
 
-# Kimi API Key (如需使用 Kimi 模型)
-KIMI_API_KEY=YOUR_KIMI_API_KEY_HERE
+# Kimi API Key (Moonshot AI) (如需使用 Kimi 模型)
+MOONSHOT_API_KEY=YOUR_MOONSHOT_API_KEY_HERE
 
 # OpenGPT API Key (如需使用 OpenGPT 模型)
 OPENGPT_API_KEY=YOUR_OPENGPT_API_KEY_HERE
@@ -134,17 +139,24 @@ make limit N=500
 默认使用 Google Gemini 模型，如需使用其他模型，可通过命令行参数指定：
 
 ```bash
+# 使用阿里云百炼(Qwen)模型
+docker compose run --rm autotaqflow-run python run_tagger.py --model-type dashscope
+
 # 使用百炼模型
 docker compose run --rm autotaqflow-run python run_tagger.py --model-type baichuan
 
 # 使用 Kimi 模型
 docker compose run --rm autotaqflow-run python run_tagger.py --model-type kimi
 
+# 使用指定的 Kimi 模型
+docker compose run --rm autotaqflow-run python run_tagger.py --model-type kimi --model-name moonshot-v1-32k
+
 # 使用 OpenGPT 模型
 docker compose run --rm autotaqflow-run python run_tagger.py --model-type opengpt
 
 # 指定具体模型名称
 docker compose run --rm autotaqflow-run python run_tagger.py --model-type gemini --model-name gemini-2.0-pro
+docker compose run --rm autotaqflow-run python run_tagger.py --model-type dashscope --model-name qwen-turbo
 ```
 
 ### 4. 查看日志
@@ -218,23 +230,24 @@ AutoTagFlow 现已支持多种大语言模型：
 | 模型类型 | 参数值 | 默认模型 | API密钥环境变量 |
 |---------|--------|---------|---------------|
 | Google Gemini | `gemini` | `gemini-2.5-pro` | `GEMINI_API_KEY` |
+| 阿里云百炼 | `dashscope` | `qwen-plus` | `DASHSCOPE_API_KEY` |
 | 百炼 | `baichuan` | `baichuan-default` | `BAICHUAN_API_KEY` |
 | Kimi | `kimi` | `kimi-default` | `KIMI_API_KEY` |
 | OpenGPT | `opengpt` | `opengpt-default` | `OPENGPT_API_KEY` |
 
-> ⚠️ 注意：百炼、Kimi 和 OpenGPT 模型的支持仍在开发中，目前仅提供接口框架。
+> ⚠️ 注意：百炼和 OpenGPT 模型的支持仍在开发中，目前仅提供接口框架。
 
 ### 模型切换示例
 
-```
+```bash
 # 使用默认的 Gemini 模型
 make run
 
-# 使用 Kimi 模型
-docker compose run --rm autotaqflow-run python run_tagger.py --model-type kimi
+# 使用阿里云百炼(Qwen)模型
+docker compose run --rm autotaqflow-run python run_tagger.py --model-type dashscope
 
-# 使用指定的 Gemini 模型
-docker compose run --rm autotaqflow-run python run_tagger.py --model-type gemini --model-name gemini-2.0-pro
+# 使用指定的百炼模型
+docker compose run --rm autotaqflow-run python run_tagger.py --model-type dashscope --model-name qwen-turbo
 ```
 
 ---
@@ -247,23 +260,26 @@ docker compose run --rm autotaqflow-run python run_tagger.py --model-type gemini
 - `--topk K`: 设置 FAISS 检索的候选标签数量（默认 20）。
 - `--max-labels N`: 设置 LLM 最终最多返回的标签数量（默认 5）。
 - `--min-conf FLOAT`: 设置 LLM 输出标签的最小置信度阈值（默认 0.45）。
-- `--model-type TYPE`: 设置使用的模型类型（gemini, baichuan, kimi, opengpt）。
+- `--model-type TYPE`: 设置使用的模型类型（gemini, dashscope, kimi, baichuan, opengpt）。
 - `--model-name NAME`: 设置具体的模型名称。
 
 ### 示例:
 
-```
+```bash
 # 运行前 500 条，每批处理 200 条，LLM 最多返回 3 个标签，置信度至少 0.6
 make limit N=500
 
-# 使用 Kimi 模型处理前 1000 条
-docker compose run --rm autotaqflow-run python run_tagger.py --model-type kimi --limit 1000
+# 使用阿里云百炼模型处理前 1000 条
+docker compose run --rm autotaqflow-run python run_tagger.py --model-type dashscope --limit 1000
+
+# 使用指定的百炼模型
+docker compose run --rm autotaqflow-run python run_tagger.py --model-type dashscope --model-name qwen-turbo --limit 1000
 ```
 
 > 注意: 若要自定义 batch-size, topk 等参数，可直接修改 Makefile 的 command 部分，或使用 docker compose run 命令传递参数，例如:
 > 
 > ```bash
-> docker compose run --rm autotaqflow-run python run_tagger.py --limit 500 --batch-size 200 --max-labels 3 --min-conf 0.6 --model-type kimi
+> docker compose run --rm autotaqflow-run python run_tagger.py --limit 500 --batch-size 200 --max-labels 3 --min-conf 0.6 --model-type dashscope
 > ```
 
 ---
